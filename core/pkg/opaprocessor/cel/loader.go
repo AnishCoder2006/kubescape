@@ -261,10 +261,12 @@ func LoadVAP(controlID string) (*VAP, error) {
 
 // VAPDocument pairs a parsed policy with the exact YAML document it was decoded
 // from, so callers that turn a bundle into individual rules can keep each
-// policy's source separate and re-parse it on its own.
+// policy's source separate and re-parse it on its own. Number is the place of the
+// document in the stream, from 1, and counts the documents that were skipped.
 type VAPDocument struct {
-	VAP *VAP
-	Raw []byte
+	VAP    *VAP
+	Raw    []byte
+	Number int
 }
 
 // ParseVAPDocuments parses every non-empty document in data as a standalone
@@ -299,16 +301,20 @@ func ParseVAPManifest(data []byte) (parsed []VAPDocument, skipped []string, err 
 // ValidatingAdmissionPolicy, or "" for one that has to parse as a policy. A
 // document without an apiVersion or a kind is not skipped, and neither is a
 // list, since it may hold policies: both are errors instead of a policy that
-// disappears.
+// disappears. The decoding is strict because a policy and a binding without a
+// separator between them are one document with duplicate keys, where the last
+// kind would win.
 func otherKind(document []byte) string {
-	var object metav1.TypeMeta
-	if err := k8syaml.Unmarshal(document, &object); err != nil {
+	var object map[string]any
+	if err := k8syaml.UnmarshalStrict(document, &object); err != nil {
 		return ""
 	}
-	if object.APIVersion == "" || object.Kind == vapKind || strings.HasSuffix(object.Kind, "List") {
+	apiVersion, _ := object["apiVersion"].(string)
+	kind, _ := object["kind"].(string)
+	if apiVersion == "" || kind == vapKind || strings.HasSuffix(kind, "List") {
 		return ""
 	}
-	return object.Kind
+	return kind
 }
 
 // splitVAPStream returns the YAML and JSON documents in data. An empty stream is
@@ -350,7 +356,7 @@ func parseVAPStream(documents [][]byte, skip func([]byte) string) (parsed []VAPD
 			}
 			return nil, nil, err
 		}
-		parsed = append(parsed, VAPDocument{VAP: vap, Raw: document})
+		parsed = append(parsed, VAPDocument{VAP: vap, Raw: document, Number: i + 1})
 	}
 	return parsed, skipped, nil
 }

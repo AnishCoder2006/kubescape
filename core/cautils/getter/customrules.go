@@ -390,19 +390,19 @@ func controlsFromYAMLFile(file string) ([]reporthandling.Control, error) {
 	}
 
 	controls := make([]reporthandling.Control, 0, len(documents))
-	for i, document := range documents {
+	for _, document := range documents {
 		// Severity is per document: a bundle can mix a critical guardrail with
 		// a low-severity lint, and each keeps the annotation it declares.
 		baseScore, err := baseScoreFromRego(string(document.Raw))
 		if err != nil {
-			if len(documents) > 1 {
-				return nil, fmt.Errorf("custom rule %q, document %d: %w", file, i+1, err)
+			if len(documents)+len(skipped) > 1 {
+				return nil, fmt.Errorf("custom rule %q, document %d: %w", file, document.Number, err)
 			}
 			return nil, fmt.Errorf("custom rule %q: %w", file, err)
 		}
 		var metadata metav1.PartialObjectMetadata
 		if err := yaml.Unmarshal(document.Raw, &metadata); err != nil {
-			return nil, fmt.Errorf("custom rule %q, document %d: %w", file, i+1, err)
+			return nil, fmt.Errorf("custom rule %q, document %d: %w", file, document.Number, err)
 		}
 		controls = append(controls, controlFromVAP(file, document, baseScore, metadata.Annotations))
 	}

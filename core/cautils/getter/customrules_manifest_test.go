@@ -3,6 +3,7 @@ package getter
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -91,6 +92,40 @@ func TestLoadCustomRules_DoesNotSkipAPolicyItCannotRead(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, err := LoadCustomRules(writeRules(t, map[string]string{"p.yaml": hostIPCPolicy + "---\n" + document}))
 			require.ErrorContains(t, err, "document 2")
+		})
+	}
+}
+
+// Without the separator, two documents become one with duplicate keys, and the
+// last kind wins. The policy in it must be an error and not go with the binding,
+// even when another policy loads.
+func TestLoadCustomRules_MissingSeparatorIsAnError(t *testing.T) {
+	validPolicy := strings.ReplaceAll(hostIPCPolicy, "disallow-host-ipc", "another-policy")
+	for name, files := range map[string]map[string]string{
+		"valid policy in the same file":  {"p.yaml": validPolicy + "---\n" + hostIPCPolicy + hostIPCBinding},
+		"valid policy in another file":   {"a.yaml": validPolicy, "p.yaml": hostIPCPolicy + hostIPCBinding},
+		"params instead of a binding":    {"a.yaml": validPolicy, "p.yaml": hostIPCPolicy + paramsConfigMap},
+		"binding in front of the policy": {"a.yaml": validPolicy, "p.yaml": hostIPCBinding + hostIPCPolicy},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := LoadCustomRules(writeRules(t, files))
+			require.ErrorContains(t, err, `key "apiVersion" already set in map`)
+			require.ErrorContains(t, err, "p.yaml")
+		})
+	}
+}
+
+// The number in an error counts the skipped objects too, so it is the place of
+// the policy in the file.
+func TestLoadCustomRules_ErrorNamesTheDocumentInTheFile(t *testing.T) {
+	badScore := "# @baseScore high\n" + strings.ReplaceAll(hostIPCPolicy, "disallow-host-ipc", "bad-score")
+	for name, test := range map[string]struct{ content, want string }{
+		"binding, policy, bad policy": {hostIPCBinding + "---\n" + hostIPCPolicy + "---\n" + badScore, "document 3"},
+		"binding, bad policy":         {hostIPCBinding + "---\n" + badScore, "document 2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := LoadCustomRules(writeRules(t, map[string]string{"p.yaml": test.content}))
+			require.ErrorContains(t, err, test.want)
 		})
 	}
 }
